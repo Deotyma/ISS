@@ -9,41 +9,55 @@
       background: rgba(0, 0, 0, 0.7); padding: 10px;
       border: 1px solid #51ff00; pointer-events: none; z-index: 10;
     }
+    /* Style pour les boutons du quiz au survol */
+    button:hover {
+        transform: scale(1.02);
+        background: rgba(0, 212, 255, 0.3) !important;
+    }
   </style>
   <script src="//cdn.jsdelivr.net/npm/globe.gl"></script>
 </head>
 
 <body>
   <div id="globeViz"></div>
-  <div id="time">Chargement du modèle 3D...</div>
+  <div id="time">Initialisation...</div>
+  
+  <div id="game-panel" style="position: absolute; right: 20px; top: 50%; transform: translateY(-50%); width: 300px; background: rgba(15, 15, 30, 0.9); border: 2px solid #00d4ff; border-radius: 15px; padding: 20px; color: white; font-family: 'Segoe UI', sans-serif; box-shadow: 0 0 20px rgba(0, 212, 255, 0.5); z-index: 1000;">
+    <h2 style="text-align: center; color: #00d4ff; margin-bottom: 20px;">Mission Radar</h2>
+    <p id="quiz-question" style="font-size: 1.1em; line-height: 1.4; text-align: center;">
+        Prêt pour la mission ElleSime ?
+    </p>
+    
+    <div id="quiz-options" style="margin-top: 20px; display: flex; flex-direction: column; gap: 10px;">
+        <button onclick="window.startMission()" style="width: 100%; padding: 15px; cursor: pointer; background: #00d4ff; color: black; border: none; border-radius: 8px; font-weight: bold;">DÉMARRER LA MISSION</button>
+    </div>
+
+    <div id="quiz-feedback" style="margin-top: 20px; text-align: center; min-height: 50px; font-weight: bold; border-top: 1px solid #444; padding-top: 10px;"></div>
+  </div>
 
   <script type="module">
-    import { 
-      TextureLoader, ShaderMaterial, Vector2, 
-      AmbientLight, DirectionalLight 
-    } from 'https://esm.sh/three';
+    import { TextureLoader, ShaderMaterial, Vector2, AmbientLight, DirectionalLight } from 'https://esm.sh/three';
     import { GLTFLoader } from 'https://esm.sh/three/examples/jsm/loaders/GLTFLoader.js';
     import * as solar from 'https://esm.sh/solar-calculator';
 
     // --- CONFIGURATION ---
+    // Note: Si votre dossier public est à la racine, le chemin commence par /la-station...
     const GLB_URL = './public/la-station-spatiale-internationale-iss/source/ISS_stationary.glb';
     
     const world = Globe()(document.getElementById('globeViz'));
     const timeEl = document.getElementById('time');
     let dt = +new Date();
+    let currentISS = { lat: 0, lng: 0 };
+    let allCountries = [];
 
-    // 1. AUTORISER LE ZOOM MAXIMUM
-    // On permet à la caméra de s'approcher très près du globe
-    const controls = world.controls();
-    controls.minDistance = 0.1; 
-    world.pointOfView({ altitude: 2.5 }); // Vue de départ
-
-    // 2. LUMIÈRES (Indispensables pour le relief du modèle 3D)
+    // 1. CAMÉRA ET LUMIÈRES
+    world.controls().minDistance = 0.1; 
+    world.pointOfView({ altitude: 2.5 });
     world.scene().add(new AmbientLight(0xffffff, 1.5));
     const sunLight = new DirectionalLight(0xffffff, 3);
     world.scene().add(sunLight);
 
-    // --- SHADER JOUR/NUIT ---
+    // 2. SHADER JOUR/NUIT
     const dayNightShader = {
       uniforms: {
         dayTexture: { value: null },
@@ -70,66 +84,119 @@
           float theta = (90.0 - sunPosition.x) * 0.0174533;
           vec3 sunDir = normalize(vec3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta)));
           float intensity = dot(vNormal, sunDir);
-          vec4 dayColor = texture2D(dayTexture, vUv);
-          vec4 nightColor = texture2D(nightTexture, vUv);
-          gl_FragColor = mix(nightColor, dayColor, smoothstep(-0.1, 0.1, intensity));
+          gl_FragColor = mix(texture2D(nightTexture, vUv), texture2D(dayTexture, vUv), smoothstep(-0.1, 0.1, intensity));
         }
       `
     };
 
-    // --- CHARGEMENT ---
+    // 3. CHARGEMENT ET INITIALISATION
     const texLoader = new TextureLoader();
     const gltfLoader = new GLTFLoader();
 
     Promise.all([
       texLoader.loadAsync('//cdn.jsdelivr.net/npm/three-globe/example/img/earth-day.jpg'),
       texLoader.loadAsync('//cdn.jsdelivr.net/npm/three-globe/example/img/earth-night.jpg'),
-      gltfLoader.loadAsync(GLB_URL)
-    ]).then(([dayTex, nightTex, gltf]) => {
+      gltfLoader.loadAsync(GLB_URL).catch(e => { console.error("Erreur GLB:", e); return null; }),
+      fetch('https://restcountries.com/v3.1/all?fields=name,latlng,flags,translations').then(res => res.json())
+    ]).then(([dayTex, nightTex, gltf, countriesData]) => {
       
-      const issModel = gltf.scene;
-      
-      // 3. TAILLE DU MODÈLE
-      // On l'agrandit pour qu'il soit bien visible 
-      issModel.scale.set(0.1, 0.1, 0.1); 
+      // Setup Pays
+      allCountries = countriesData.map(c => ({
+        name: c.translations.fra.common, 
+        lat: c.latlng[0],
+        lng: c.latlng[1],
+        flag: c.flags.png
+      })).filter(c => c.lat !== undefined);
 
+      // Setup Globe
       dayNightShader.uniforms.dayTexture.value = dayTex;
       dayNightShader.uniforms.nightTexture.value = nightTex;
-      
       world.globeMaterial(new ShaderMaterial(dayNightShader))
-        .backgroundImageUrl('//cdn.jsdelivr.net/npm/three-globe/example/img/night-sky.png')
-        .objectsData([{ lat: 0, lng: 0, alt: 0.15 }]) // Data initiale
-        .objectThreeObject(() => issModel.clone())
-        .objectAltitude(0.15);
+           .backgroundImageUrl('//cdn.jsdelivr.net/npm/three-globe/example/img/night-sky.png');
 
-      // Animation Cycle Jour/Nuit
+      // Setup ISS
+      if (gltf) {
+        const issModel = gltf.scene;
+        issModel.scale.set(0.1, 0.1, 0.1); 
+        world.objectsData([{ lat: 0, lng: 0, alt: 0.15 }])
+             .objectThreeObject(() => issModel.clone())
+             .objectAltitude(0.15);
+      }
+
+      // Boucle Animation
       (function animate() {
         dt += 1000 * 60;
         const sunPos = solar.century(new Date(dt));
         const lat = solar.declination(sunPos);
         const day = new Date(dt).setUTCHours(0,0,0,0);
         const lng = (day - dt) / 864e5 * 360 - 180 - solar.equationOfTime(sunPos) / 4;
-        
         dayNightShader.uniforms.sunPosition.value.set(lng, lat);
         sunLight.position.set(lng, lat, 2);
-        
         timeEl.textContent = "Simulation: " + new Date(dt).toLocaleString();
         requestAnimationFrame(animate);
       })();
 
-      // 4. SUIVI RÉEL ISS
-      function updateISS() {
-        fetch('http://api.open-notify.org/iss-now.json')
-          .then(r => r.json())
-          .then(data => {
-            const lat = parseFloat(data.iss_position.latitude);
-            const lng = parseFloat(data.iss_position.longitude);
-            world.objectsData([{ lat, lng, alt: 0.15 }]);
-          });
-      }
-      setInterval(updateISS, 3000);
       updateISS();
+      setInterval(updateISS, 3000);
     });
+
+    // 4. LOGIQUE ISS ET QUIZ
+    function updateISS() {
+      fetch('http://api.open-notify.org/iss-now.json')
+        .then(r => r.json())
+        .then(data => {
+          currentISS.lat = parseFloat(data.iss_position.latitude);
+          currentISS.lng = parseFloat(data.iss_position.longitude);
+          world.objectsData([{ lat: currentISS.lat, lng: currentISS.lng, alt: 0.15 }]);
+        });
+    }
+
+    function calculateDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    }
+
+    // Fonction globale pour le bouton
+    window.startMission = function() {
+      if (allCountries.length === 0) return;
+      
+      const quizOptions = document.getElementById('quiz-options');
+      const feedback = document.getElementById('quiz-feedback');
+      
+      const sorted = allCountries.map(c => ({
+          ...c,
+          dist: calculateDistance(currentISS.lat, currentISS.lng, c.lat, c.lng)
+      })).sort((a, b) => a.dist - b.dist);
+
+      const correct = sorted[0];
+      const wrong1 = sorted[Math.floor(Math.random() * 30) + 10];
+      const wrong2 = sorted[Math.floor(Math.random() * 30) + 40];
+      const choices = [correct, wrong1, wrong2].sort(() => Math.random() - 0.5);
+
+      document.getElementById('quiz-question').innerText = "Analyse terminée ! Quel pays est le plus proche de l'ISS ?";
+      quizOptions.innerHTML = "";
+      feedback.innerText = "";
+
+      choices.forEach(country => {
+        const btn = document.createElement('button');
+        btn.style = "width:100%; margin:5px 0; padding:12px; cursor:pointer; background:rgba(255,255,255,0.1); color:white; border:1px solid #00d4ff; border-radius:8px; display:flex; align-items:center; transition:0.3s;";
+        btn.innerHTML = `<img src="${country.flag}" style="width:30px; margin-right:15px;"><span>${country.name}</span>`;
+        
+        btn.onclick = () => {
+          if (country.name === correct.name) {
+            feedback.innerHTML = "<span style='color:#00ff88'>✓ EXCELLENT ! Trajectoire confirmée.</span>";
+            world.pointOfView({ lat: country.lat, lng: country.lng, altitude: 1.5 }, 1500);
+            setTimeout(window.startMission, 4000); // Relance automatiquement après 4s
+          } else {
+            feedback.innerHTML = `<span style='color:#ff4d4d'>✘ Erreur radar. C'était : ${correct.name}</span>`;
+          }
+        };
+        quizOptions.appendChild(btn);
+      });
+    };
   </script>
 </body>
 </html>
