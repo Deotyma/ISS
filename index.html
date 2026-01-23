@@ -159,7 +159,7 @@
   </div>
 
   <script type="module">
-    import { TextureLoader, ShaderMaterial, Vector2, AmbientLight, DirectionalLight } from 'https://esm.sh/three';
+    import { TextureLoader, Mesh, SphereGeometry, MeshPhongMaterial, AmbientLight, DirectionalLight } from 'https://esm.sh/three';
     import { GLTFLoader } from 'https://esm.sh/three/examples/jsm/loaders/GLTFLoader.js';
     import * as solar from 'https://esm.sh/solar-calculator';
 
@@ -193,48 +193,17 @@
     const sunLight = new DirectionalLight(0xffffff, 3);
     world.scene().add(sunLight);
 
-    // 2. SHADER JOUR/NUIT
-    const dayNightShader = {
-      uniforms: {
-        dayTexture: { value: null },
-        nightTexture: { value: null },
-        sunPosition: { value: new Vector2() }
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vNormal;
-        void main() {
-          vUv = uv;
-          vNormal = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform sampler2D dayTexture;
-        uniform sampler2D nightTexture;
-        uniform vec2 sunPosition;
-        varying vec2 vUv;
-        varying vec3 vNormal;
-        void main() {
-          float phi = (90.0 - sunPosition.y) * 0.0174533;
-          float theta = (90.0 - sunPosition.x) * 0.0174533;
-          vec3 sunDir = normalize(vec3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta)));
-          float intensity = dot(vNormal, sunDir);
-          gl_FragColor = mix(texture2D(nightTexture, vUv), texture2D(dayTexture, vUv), smoothstep(-0.1, 0.1, intensity));
-        }
-      `
-    };
-
     // 3. CHARGEMENT ET INITIALISATION
     const texLoader = new TextureLoader();
     const gltfLoader = new GLTFLoader();
+    const CLOUDS_IMG_URL = "https://cdn.jsdelivr.net/gh/turban/webgl-earth@master/images/fair_clouds_4k.png";
+    const CLOUDS_ALT = 0.004;
+    const CLOUDS_ROTATION_SPEED = -0.006; // deg/frame
 
     Promise.all([
-      texLoader.loadAsync('//cdn.jsdelivr.net/npm/three-globe/example/img/earth-day.jpg'),
-      texLoader.loadAsync('//cdn.jsdelivr.net/npm/three-globe/example/img/earth-night.jpg'),
       gltfLoader.loadAsync(GLB_URL).catch(e => { console.error("Erreur GLB:", e); return null; }),
       fetch('https://restcountries.com/v3.1/all?fields=name,latlng,flags,translations').then(res => res.json())
-    ]).then(([dayTex, nightTex, gltf, countriesData]) => {
+    ]).then(([gltf, countriesData]) => {
       
       // Setup Pays
       allCountries = countriesData.map(c => ({
@@ -245,9 +214,8 @@
       })).filter(c => c.lat !== undefined);
 
       // Setup Globe
-      dayNightShader.uniforms.dayTexture.value = dayTex;
-      dayNightShader.uniforms.nightTexture.value = nightTex;
-      world.globeMaterial(new ShaderMaterial(dayNightShader))
+      world.globeImageUrl('//cdn.jsdelivr.net/npm/three-globe/example/img/earth-blue-marble.jpg')
+           .bumpImageUrl('//cdn.jsdelivr.net/npm/three-globe/example/img/earth-topology.png')
            .backgroundImageUrl('//cdn.jsdelivr.net/npm/three-globe/example/img/night-sky.png');
 
       // Setup ISS
@@ -259,6 +227,19 @@
              .objectAltitude(0.15);
       }
 
+      texLoader.load(CLOUDS_IMG_URL, cloudsTexture => {
+        const clouds = new Mesh(
+          new SphereGeometry(world.getGlobeRadius() * (1 + CLOUDS_ALT), 75, 75),
+          new MeshPhongMaterial({ map: cloudsTexture, transparent: true })
+        );
+        world.scene().add(clouds);
+
+        (function rotateClouds() {
+          clouds.rotation.y += CLOUDS_ROTATION_SPEED * Math.PI / 180;
+          requestAnimationFrame(rotateClouds);
+        })();
+      });
+
       // Boucle Animation
       (function animate() {
         dt += 1000 * 60;
@@ -266,10 +247,7 @@
         const lat = solar.declination(sunPos);
         const day = new Date(dt).setUTCHours(0,0,0,0);
         const lng = (day - dt) / 864e5 * 360 - 180 - solar.equationOfTime(sunPos) / 4;
-        dayNightShader.uniforms.sunPosition.value.set(lng, lat);
         sunLight.position.set(lng, lat, 2);
-        timeEl.textContent = "Simulation: " + new Date(dt).toLocaleString();
-        requestAnimationFrame(animate);
       })();
 
       updateISS();
