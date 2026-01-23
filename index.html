@@ -175,16 +175,15 @@
     const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql?origin=*";
     const SCIENTISTS_CACHE_KEY = "wikidata_female_scientists_v1";
     const SCIENTISTS_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 2;
-    const SCIENTISTS_PAGE_SIZE = 200;
-    const SCIENTISTS_MAX_PAGES = 5;
-    const SCIENTISTS_PAGE_DELAY_MS = 200;
+    const SCIENTISTS_PAGE_SIZE = 50;
+    const SCIENTISTS_MAX_PAGES = 4;
+    const SCIENTISTS_PAGE_DELAY_MS = 300;
     const FEMALE_SCIENTISTS_QUERY = `
       SELECT ?scientistLabel ?countryLabel WHERE {
         ?scientist wdt:P31 wd:Q5;
                    wdt:P21 wd:Q6581072;
-                   wdt:P106 ?occupation;
+                   wdt:P106 wd:Q901;
                    wdt:P27 ?country.
-        ?occupation wdt:P279* wd:Q901.
         SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
       }
     `;
@@ -277,23 +276,35 @@
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
 
+    function delay(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
     async function fetchFemaleScientistsPage(offset) {
       const query = `${FEMALE_SCIENTISTS_QUERY}\nLIMIT ${SCIENTISTS_PAGE_SIZE}\nOFFSET ${offset}`;
-      const url = new URL(WIKIDATA_ENDPOINT);
-      url.searchParams.set("origin", "*");
-      url.searchParams.set("format", "json");
-      url.searchParams.set("query", query);
-      const res = await fetch(url.toString(), {
-        headers: { Accept: "application/sparql-results+json" }
-      });
-      if (!res.ok) throw new Error("Wikidata request failed");
-      const data = await res.json();
-      return data.results.bindings
-        .map(b => ({
-          name: b.scientistLabel && b.scientistLabel.value,
-          country: b.countryLabel && b.countryLabel.value
-        }))
-        .filter(b => b.name && b.country);
+      let lastError = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const url = new URL(WIKIDATA_ENDPOINT);
+          url.searchParams.set("format", "json");
+          url.searchParams.set("query", query);
+          const res = await fetch(url.toString(), {
+            headers: { Accept: "application/sparql-results+json" }
+          });
+          if (!res.ok) throw new Error("Wikidata request failed");
+          const data = await res.json();
+          return data.results.bindings
+            .map(b => ({
+              name: b.scientistLabel && b.scientistLabel.value,
+              country: b.countryLabel && b.countryLabel.value
+            }))
+            .filter(b => b.name && b.country);
+        } catch (err) {
+          lastError = err;
+          await delay(400 * (attempt + 1));
+        }
+      }
+      throw lastError;
     }
 
     async function fetchFemaleScientists() {
@@ -320,7 +331,7 @@
       const seen = new Set();
       for (let page = 0; page < SCIENTISTS_MAX_PAGES; page += 1) {
         if (page > 0) {
-          await new Promise(resolve => setTimeout(resolve, SCIENTISTS_PAGE_DELAY_MS));
+          await delay(SCIENTISTS_PAGE_DELAY_MS);
         }
         const offset = page * SCIENTISTS_PAGE_SIZE;
         const rows = await fetchFemaleScientistsPage(offset);
