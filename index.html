@@ -173,6 +173,10 @@
     let currentISS = { lat: 0, lng: 0 };
     let allCountries = [];
     const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql";
+    const SCIENTISTS_CACHE_KEY = "wikidata_female_scientists_v1";
+    const SCIENTISTS_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 2;
+    const SCIENTISTS_PAGE_SIZE = 200;
+    const SCIENTISTS_MAX_PAGES = 5;
     const FEMALE_SCIENTISTS_QUERY = `
       SELECT ?scientistLabel ?countryLabel WHERE {
         ?scientist wdt:P31 wd:Q5;
@@ -182,7 +186,6 @@
         ?occupation wdt:P279* wd:Q901.
         SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
       }
-      LIMIT 150
     `;
     let cachedScientists = null;
 
@@ -273,20 +276,74 @@
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
 
-    async function fetchFemaleScientists() {
-      if (cachedScientists) return cachedScientists;
-      const url = `${WIKIDATA_ENDPOINT}?format=json&query=${encodeURIComponent(FEMALE_SCIENTISTS_QUERY)}`;
-      const res = await fetch(url, {
-        headers: { Accept: "application/sparql-results+json" }
+    async function fetchFemaleScientistsPage(offset) {
+      const query = `${FEMALE_SCIENTISTS_QUERY}\nLIMIT ${SCIENTISTS_PAGE_SIZE}\nOFFSET ${offset}`;
+      const res = await fetch(WIKIDATA_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+          Accept: "application/sparql-results+json"
+        },
+        body: new URLSearchParams({
+          query,
+          format: "json"
+        }).toString()
       });
       if (!res.ok) throw new Error("Wikidata request failed");
       const data = await res.json();
-      cachedScientists = data.results.bindings
+      return data.results.bindings
         .map(b => ({
           name: b.scientistLabel && b.scientistLabel.value,
           country: b.countryLabel && b.countryLabel.value
         }))
         .filter(b => b.name && b.country);
+    }
+
+    async function fetchFemaleScientists() {
+      if (cachedScientists) return cachedScientists;
+      try {
+        const cached = localStorage.getItem(SCIENTISTS_CACHE_KEY);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (
+            parsed &&
+            Array.isArray(parsed.data) &&
+            parsed.data.length > 0 &&
+            Date.now() - parsed.savedAt < SCIENTISTS_CACHE_TTL_MS
+          ) {
+            cachedScientists = parsed.data;
+            return cachedScientists;
+          }
+        }
+      } catch (err) {
+        console.warn("Wikidata cache read failed", err);
+      }
+
+      const all = [];
+      const seen = new Set();
+      for (let page = 0; page < SCIENTISTS_MAX_PAGES; page += 1) {
+        const offset = page * SCIENTISTS_PAGE_SIZE;
+        const rows = await fetchFemaleScientistsPage(offset);
+        if (!rows.length) break;
+        rows.forEach(item => {
+          const key = `${item.name}__${item.country}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            all.push(item);
+          }
+        });
+        if (rows.length < SCIENTISTS_PAGE_SIZE) break;
+      }
+
+      cachedScientists = all;
+      try {
+        localStorage.setItem(SCIENTISTS_CACHE_KEY, JSON.stringify({
+          savedAt: Date.now(),
+          data: cachedScientists
+        }));
+      } catch (err) {
+        console.warn("Wikidata cache write failed", err);
+      }
       return cachedScientists;
     }
 
@@ -306,7 +363,7 @@
         if (matches.length === 0) {
           feedbackEl.innerHTML += `
             <div style="margin-top:8px; font-size:0.95em; color:#cfe9ff;">
-              Malheuresusement je n'ai pas trouvé une femme scientifique connu de ce pays.
+              Malheuresusement je n'ai pas trouvé une femme scientifique connue de ce pays.
             </div>
           `;
           return;
