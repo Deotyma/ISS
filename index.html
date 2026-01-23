@@ -172,11 +172,12 @@
     let dt = +new Date();
     let currentISS = { lat: 0, lng: 0 };
     let allCountries = [];
-    const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql?origin=*";
+    const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql";
     const SCIENTISTS_CACHE_KEY = "wikidata_female_scientists_v1";
     const SCIENTISTS_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 2;
     const SCIENTISTS_PAGE_SIZE = 200;
     const SCIENTISTS_MAX_PAGES = 5;
+    const SCIENTISTS_PAGE_DELAY_MS = 200;
     const FEMALE_SCIENTISTS_QUERY = `
       SELECT ?scientistLabel ?countryLabel WHERE {
         ?scientist wdt:P31 wd:Q5;
@@ -278,16 +279,12 @@
 
     async function fetchFemaleScientistsPage(offset) {
       const query = `${FEMALE_SCIENTISTS_QUERY}\nLIMIT ${SCIENTISTS_PAGE_SIZE}\nOFFSET ${offset}`;
-      const res = await fetch(WIKIDATA_ENDPOINT, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-          Accept: "application/sparql-results+json"
-        },
-        body: new URLSearchParams({
-          query,
-          format: "json"
-        }).toString()
+      const url = new URL(WIKIDATA_ENDPOINT);
+      url.searchParams.set("origin", "*");
+      url.searchParams.set("format", "json");
+      url.searchParams.set("query", query);
+      const res = await fetch(url.toString(), {
+        headers: { Accept: "application/sparql-results+json" }
       });
       if (!res.ok) throw new Error("Wikidata request failed");
       const data = await res.json();
@@ -322,6 +319,9 @@
       const all = [];
       const seen = new Set();
       for (let page = 0; page < SCIENTISTS_MAX_PAGES; page += 1) {
+        if (page > 0) {
+          await new Promise(resolve => setTimeout(resolve, SCIENTISTS_PAGE_DELAY_MS));
+        }
         const offset = page * SCIENTISTS_PAGE_SIZE;
         const rows = await fetchFemaleScientistsPage(offset);
         if (!rows.length) break;
