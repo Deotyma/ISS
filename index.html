@@ -172,7 +172,7 @@
     let dt = +new Date();
     let currentISS = { lat: 0, lng: 0 };
     let allCountries = [];
-    const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql";
+    const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql?origin=*";
     const SCIENTISTS_CACHE_KEY = "wikidata_female_scientists_v1";
     const SCIENTISTS_CACHE_TTL_MS = 1000 * 60 * 60 * 24 * 2;
     const SCIENTISTS_PAGE_SIZE = 200;
