@@ -172,6 +172,19 @@
     let dt = +new Date();
     let currentISS = { lat: 0, lng: 0 };
     let allCountries = [];
+    const WIKIDATA_ENDPOINT = "https://query.wikidata.org/sparql";
+    const FEMALE_SCIENTISTS_QUERY = `
+      SELECT ?scientistLabel ?countryLabel WHERE {
+        ?scientist wdt:P31 wd:Q5;
+                   wdt:P21 wd:Q6581072;
+                   wdt:P106 ?occupation;
+                   wdt:P27 ?country.
+        ?occupation wdt:P279* wd:Q901.
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
+      }
+      LIMIT 150
+    `;
+    let cachedScientists = null;
 
     // 1. CAMÉRA ET LUMIÈRES
     world.controls().minDistance = 0.1; 
@@ -282,6 +295,55 @@
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
 
+    async function fetchFemaleScientists() {
+      if (cachedScientists) return cachedScientists;
+      const url = `${WIKIDATA_ENDPOINT}?format=json&query=${encodeURIComponent(FEMALE_SCIENTISTS_QUERY)}`;
+      const res = await fetch(url, {
+        headers: { Accept: "application/sparql-results+json" }
+      });
+      if (!res.ok) throw new Error("Wikidata request failed");
+      const data = await res.json();
+      cachedScientists = data.results.bindings
+        .map(b => ({
+          name: b.scientistLabel && b.scientistLabel.value,
+          country: b.countryLabel && b.countryLabel.value
+        }))
+        .filter(b => b.name && b.country);
+      return cachedScientists;
+    }
+
+    function normalizeName(value) {
+      return value.toLocaleLowerCase('fr').replace(/\s+/g, " ").trim();
+    }
+
+    async function addScientistsToFeedback(feedbackEl, countryName) {
+      try {
+        const scientists = await fetchFemaleScientists();
+        if (!scientists || scientists.length === 0) return;
+        const target = normalizeName(countryName);
+        const matches = scientists.filter(s => {
+          const candidate = normalizeName(s.country);
+          return candidate === target || candidate.includes(target) || target.includes(candidate);
+        });
+        if (matches.length === 0) {
+          feedbackEl.innerHTML += `
+            <div style="margin-top:8px; font-size:0.95em; color:#cfe9ff;">
+              Malheuresusement je n'ai pas trouvé une femme scientifique connu de ce pays.
+            </div>
+          `;
+          return;
+        }
+        const pick = matches[Math.floor(Math.random() * matches.length)];
+        feedbackEl.innerHTML += `
+          <div style="margin-top:8px; font-size:0.95em; color:#cfe9ff;">
+            Tu sais que de ce pays vient ${pick.name}.
+          </div>
+        `;
+      } catch (err) {
+        console.warn("Wikidata fetch failed", err);
+      }
+    }
+
     // Fonction globale pour le bouton
     window.startMission = function() {
       if (allCountries.length === 0) return;
@@ -312,6 +374,7 @@
           if (country.name === correct.name) {
             feedback.innerHTML = "<span style='color:#00ff88'>✓ EXCELLENT ! Trajectoire confirmée.</span>";
             world.pointOfView({ lat: country.lat, lng: country.lng, altitude: 1.5 }, 1500);
+            void addScientistsToFeedback(feedback, correct.name);
             setTimeout(window.startMission, 4000); // Relance automatiquement après 4s
           } else {
             feedback.innerHTML = `<span style='color:#ff4d4d'>✘ Erreur radar. C'était : ${correct.name}</span>`;
